@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: audioforge-config, namespace: audioforge }
+data:
+  ENV: production
+  REDIS_URL: redis://audioforge-redis.cache.amazonaws.com:6379/0        # ElastiCache
+  KAFKA_BOOTSTRAP: b-1.audioforge.kafka.us-east-1.amazonaws.com:9092    # MSK
+  S3_BUCKET: audioforge-datasets-prod
+  S3_REGION: us-east-1
+---
+# TEMPLATE ONLY: create the real secret out-of-band (External Secrets / Secrets Manager / sealed-secrets).
+apiVersion: v1
+kind: Secret
+metadata: { name: audioforge-secrets, namespace: audioforge }
+type: Opaque
+stringData:
+  DATABASE_URL: postgresql+psycopg://audioforge:CHANGE_ME@audioforge-db.rds.amazonaws.com:5432/audioforge
+  API_KEYS: CHANGE_ME_KEY:admin
+  ELEVENLABS_API_KEY: ""
+  OPENAI_API_KEY: ""
+  METRICS_TOKEN: CHANGE_ME

@@ -1,0 +1,98 @@
+# Whole stack locally:  docker compose up --build
+#   API http://localhost:8000/docs · Grafana http://localhost:3001 (admin/admin) · Prometheus http://localhost:9090
+#   MinIO console http://localhost:9001 (minio/minio12345)
+x-env: &env
+  ENV: development
+  DATABASE_URL: postgresql+psycopg://audioforge:audioforge@postgres:5432/audioforge
+  REDIS_URL: redis://redis:6379/0
+  KAFKA_BOOTSTRAP: kafka:9092
+  S3_BUCKET: audioforge
+  S3_ENDPOINT_URL: http://minio:9000
+  AWS_ACCESS_KEY_ID: minio
+  AWS_SECRET_ACCESS_KEY: minio12345
+  API_KEYS: ${API_KEYS:-dev-admin-key:admin,dev-read-key:read}
+  ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: audioforge, POSTGRES_PASSWORD: audioforge, POSTGRES_DB: audioforge }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U audioforge"], interval: 5s, retries: 10 }
+  redis:
+    image: redis:7-alpine
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 10 }
+  kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_NUM_PARTITIONS: 6
+  minio:
+    image: minio/minio
+    command: server /data --console-address ":9001"
+    environment: { MINIO_ROOT_USER: minio, MINIO_ROOT_PASSWORD: minio12345 }
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+  minio-init:
+    image: minio/mc
+    depends_on: [minio]
+    entrypoint: >
+      /bin/sh -c "until mc alias set local http://minio:9000 minio minio12345; do sleep 1; done;
+      mc mb --ignore-existing local/audioforge"
+  migrate:
+    build: .
+    command: ["python", "-m", "app.migrate"]
+    environment: *env
+    depends_on: { postgres: { condition: service_healthy } }
+  api:
+    build: .
+    environment: *env
+    ports: ["8000:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      kafka: { condition: service_started }
+  dispatcher:       # Kafka -> Celery
+    build: .
+    command: ["python", "-m", "app.consumer"]
+    environment: *env
+    depends_on: { api: { condition: service_started } }
+  worker-analyze:   # CPU / disk bound: FFmpeg + NumPy
+    build: .
+    command: ["celery", "-A", "worker.celery_app.celery", "worker", "-l", "info", "-Q", "analyze,maintenance", "-c", "4"]
+    environment: *env
+    depends_on: { api: { condition: service_started } }
+  worker-transcribe:  # network bound: ElevenLabs / OpenAI
+    build: .
+    command: ["celery", "-A", "worker.celery_app.celery", "worker", "-l", "info", "-Q", "transcribe", "-c", "16", "-P", "threads"]
+    environment: *env
+    depends_on: { api: { condition: service_started } }
+  beat:
+    build: .
+    command: ["celery", "-A", "worker.celery_app.celery", "beat", "-l", "info"]
+    environment: *env
+    depends_on: { redis: { condition: service_healthy } }
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes: ["./infra/prometheus:/etc/prometheus:ro"]
+    ports: ["9090:9090"]
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment: { GF_SECURITY_ADMIN_PASSWORD: admin }
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3001:3000"]
+    depends_on: [prometheus]
+
+volumes: { pgdata: {}, miniodata: {} }

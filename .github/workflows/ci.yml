@@ -1,0 +1,40 @@
+# Runs on every push and PR: lint, tests (real FFmpeg, moto S3), Docker build, manifest validation.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: pip, cache-dependency-path: requirements-dev.txt }
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Tests
+        run: pytest -q
+        env: { PYTHONPATH: . }
+      - name: Demo run (end-to-end smoke test)
+        run: python scripts/demo.py
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t audioforge .
+      - name: Validate compose and Kubernetes manifests
+        run: |
+          docker compose config -q
+          kubectl kustomize infra/k8s > /dev/null

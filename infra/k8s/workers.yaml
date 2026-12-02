@@ -1,0 +1,85 @@
+# Two worker pools, sized for their workload: CPU-bound analysis vs network-bound transcription.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: audioforge-worker-analyze, namespace: audioforge }
+spec:
+  replicas: 4
+  selector: { matchLabels: { app: audioforge-worker-analyze } }
+  template:
+    metadata: { labels: { app: audioforge-worker-analyze } }
+    spec:
+      terminationGracePeriodSeconds: 120        # let in-flight items finish; leases cover anything that doesn't
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+      containers:
+        - name: worker
+          image: ghcr.io/anushav-20/audioforge:latest
+          command: ["celery", "-A", "worker.celery_app.celery", "worker", "-l", "info", "-Q", "analyze,maintenance", "-c", "4"]
+          envFrom: [{ configMapRef: { name: audioforge-config } }, { secretRef: { name: audioforge-secrets } }]
+          volumeMounts: [{ name: scratch, mountPath: /tmp }]     # downloaded audio lands here
+          resources: { requests: { cpu: "2", memory: 2Gi, ephemeral-storage: 10Gi }, limits: { cpu: "4", memory: 4Gi, ephemeral-storage: 20Gi } }
+      volumes: [{ name: scratch, emptyDir: { sizeLimit: 20Gi } }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: audioforge-worker-analyze, namespace: audioforge }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: audioforge-worker-analyze }
+  minReplicas: 2
+  maxReplicas: 40
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } } }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: audioforge-worker-transcribe, namespace: audioforge }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: audioforge-worker-transcribe } }
+  template:
+    metadata: { labels: { app: audioforge-worker-transcribe } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+      containers:
+        - name: worker
+          image: ghcr.io/anushav-20/audioforge:latest
+          command: ["celery", "-A", "worker.celery_app.celery", "worker", "-l", "info", "-Q", "transcribe", "-c", "16", "-P", "threads"]
+          envFrom: [{ configMapRef: { name: audioforge-config } }, { secretRef: { name: audioforge-secrets } }]
+          volumeMounts: [{ name: scratch, mountPath: /tmp }]
+          resources: { requests: { cpu: 500m, memory: 512Mi }, limits: { cpu: "2", memory: 1Gi } }
+      volumes: [{ name: scratch, emptyDir: { sizeLimit: 10Gi } }]
+---
+# Kafka -> Celery. Scale up to the topic's partition count (6 by default).
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: audioforge-dispatcher, namespace: audioforge }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: audioforge-dispatcher } }
+  template:
+    metadata: { labels: { app: audioforge-dispatcher } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+      containers:
+        - name: dispatcher
+          image: ghcr.io/anushav-20/audioforge:latest
+          command: ["python", "-m", "app.consumer"]
+          envFrom: [{ configMapRef: { name: audioforge-config } }, { secretRef: { name: audioforge-secrets } }]
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 256Mi } }
+---
+# Exactly one beat scheduler (it triggers the stuck-item sweeper).
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: audioforge-beat, namespace: audioforge }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: audioforge-beat } }
+  template:
+    metadata: { labels: { app: audioforge-beat } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+      containers:
+        - name: beat
+          image: ghcr.io/anushav-20/audioforge:latest
+          command: ["celery", "-A", "worker.celery_app.celery", "beat", "-l", "info"]
+          envFrom: [{ configMapRef: { name: audioforge-config } }, { secretRef: { name: audioforge-secrets } }]
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 256Mi } }

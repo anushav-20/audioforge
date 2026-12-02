@@ -1,0 +1,14 @@
+apiVersion: batch/v1
+kind: Job
+metadata: { name: audioforge-migrate, namespace: audioforge }
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: ghcr.io/anushav-20/audioforge:latest
+          command: ["python", "-m", "app.migrate"]
+          envFrom: [{ configMapRef: { name: audioforge-config } }, { secretRef: { name: audioforge-secrets } }]

@@ -1,0 +1,28 @@
+groups:
+  - name: audioforge
+    rules:
+      - alert: ProcessingStalled
+        expr: af_queue_backlog > 0 and sum(rate(af_stage_events_total{stage="organize",status="succeeded"}[10m])) == 0
+        for: 10m
+        labels: { severity: page }
+        annotations: { summary: "Items are waiting but nothing has completed for 10 minutes: workers down or provider outage" }
+      - alert: BacklogGrowing
+        expr: af_queue_backlog > 1000 and deriv(af_queue_backlog[30m]) > 0
+        for: 15m
+        labels: { severity: ticket }
+        annotations: { summary: "Backlog above 1000 and still growing: add workers" }
+      - alert: FailedItemsPresent
+        expr: af_items{status="failed"} > 0
+        for: 30m
+        labels: { severity: ticket }
+        annotations: { summary: "Items stuck in failed state. Check /api/v1/jobs/failures and retry once the cause is fixed" }
+      - alert: StageErrorRateHigh
+        expr: sum by (stage) (rate(af_stage_events_total{status="failed"}[10m])) / sum by (stage) (rate(af_stage_events_total[10m])) > 0.1
+        for: 10m
+        labels: { severity: page }
+        annotations: { summary: "More than 10% of {{ $labels.stage }} attempts are failing" }
+      - alert: ApiServerErrors
+        expr: sum(rate(af_http_requests_total{status=~"5.."}[5m])) / sum(rate(af_http_requests_total[5m])) > 0.02
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "More than 2% of API requests are failing with 5xx" }
