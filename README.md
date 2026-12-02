@@ -6,7 +6,7 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-Celery%20%2B%20Kafka-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 
-**▶ See it work in one command:** `python scripts/demo.py` builds a synthetic audio corpus (good clips, duplicates, corrupt, silent and too-short files), pushes it through the real pipeline and prints what happened. No services, keys or GPUs needed; the output is shown [below](#sample-output).
+**▶ See it work in one command:** `python scripts/demo.py` builds a synthetic audio corpus (good clips, duplicates, corrupt, silent and too-short files), pushes it through the real pipeline and prints what happened. No services, keys or GPUs needed; the output is shown [below](#screenshots).
 
 AudioForge is a production-style backend for the unglamorous half of voice AI: **collecting, validating, processing and versioning large audio datasets** for model training and evaluation. It has three parts:
 
@@ -30,10 +30,10 @@ The design question behind it: *how do you process millions of files with many w
 ## Contents
 
 - [Why I built this](#why-i-built-this)
-- [Sample output](#sample-output)
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [Backend API](#backend-api)
-- [How it works (diagrams)](#how-it-works)
+- [How it works](#how-it-works)
 - [Quick start](#quick-start)
 - [Scripts](#scripts)
 - [Project structure](#project-structure)
@@ -64,7 +64,7 @@ Training data quality is a systems problem long before it is a modelling problem
 - **Failure tracking:** failures are classified (rejected vs transient vs permanent), visible through the API, and retryable in bulk.
 - **Throughput and performance monitoring:** fleet-wide Prometheus metrics derived from the processing history, with alert rules and a Grafana dashboard.
 
-## Sample output
+## Screenshots
 
 AudioForge is an API and a pipeline, so it has no UI. This is the real output of `python scripts/demo.py` (17 synthetic files; audio is generated with NumPy, transcription uses the offline mock, and the language comes from a `lang-xx` filename hint because the mock cannot detect it). The timings are from short clips on one development machine, so they say nothing about production throughput.
 
@@ -475,7 +475,7 @@ A deeper write-up is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - **Fair scheduling.** Workers prefetch one task at a time so long tasks don't hoard work a sibling could do.
 - **Batch-friendly queries.** Indexed status, language, tier, duration and rate buckets; manifest streaming pages at 1000 rows.
 
-The numbers in [Sample output](#sample-output) are from a single process on short synthetic clips. Real throughput depends on file length, hardware and provider latency, and I have not benchmarked a large-scale run; that is listed under Future improvements.
+The numbers in [Sample output](#screenshots) are from a single process on short synthetic clips. Real throughput depends on file length, hardware and provider latency, and I have not benchmarked a large-scale run; that is listed under Future improvements.
 
 ## Security
 
